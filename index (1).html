@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E-Commerce App</title>
+    <link rel="icon" href="data:;base64,iVBORw0KGgo=">
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 20px; background-color: #f4f5f7; }
+        .container { max-width: 1200px; margin: auto; }
+        header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid #dfe1e6; }
+        h1 { color: #172b4d; }
+        .filter-bar { margin: 20px 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .filter-bar select, .filter-bar input, .filter-bar button { padding: 10px; font-size: 14px; border-radius: 5px; border: 1px solid #ccc; }
+        .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px; }
+        .product-card { border: 1px solid #dfe1e6; padding: 15px; background: white; text-align: center; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); transition: transform 0.2s, box-shadow 0.2s; }
+        .product-card:hover { transform: translateY(-5px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+        .out-of-stock { background: #fdd; opacity: 0.7; }
+        .product-card img { max-width: 100%; height: 150px; object-fit: cover; border-radius: 5px; margin-bottom: 15px; }
+        .product-card h3 { margin: 0 0 10px 0; color: #172b4d; }
+        .product-card p { margin: 4px 0; color: #5e6c84; }
+        .modal { display: none; position: fixed; z-index: 1000; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); align-items: center; justify-content: center; }
+        .modal-content { background: white; padding: 30px; max-width: 500px; width: 90%; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        .cart-item { display: flex; justify-content: space-between; align-items: center; margin: 10px 0; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        button { padding: 10px 15px; cursor: pointer; background: #0052cc; color: white; border: none; border-radius: 5px; font-weight: 600; transition: background-color 0.2s; }
+        button:disabled { background: #a5adba; cursor: not-allowed; }
+        button:hover:not(:disabled) { background: #0065ff; }
+        .close-btn { background: #777; }
+        .close-btn:hover { background: #555; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Our Products</h1>
+            <button id="cart-btn">Cart (<span id="cart-count">0</span>)</button>
+        </header>
+        <div class="filter-bar">
+            <select id="category-filter"><option value="">All Categories</option></select>
+            <input type="number" id="max-price" placeholder="Max Price" min="0" step="0.01">
+            <input type="text" id="keyword" placeholder="Search by name">
+            <button id="search-btn">Search</button>
+        </div>
+        <div id="product-grid" class="product-grid">
+            <p>Loading products...</p>
+        </div>
+    </div>
+
+    <!-- Cart Modal -->
+    <div id="cart-modal" class="modal">
+        <div class="modal-content">
+            <h2>Shopping Cart</h2>
+            <div id="cart-items"></div>
+            <p><strong>Total: $<span id="cart-total">0.00</span></strong></p>
+            <button id="checkout-btn">Proceed to Checkout</button>
+            <button class="close-btn" onclick="closeModal('cart-modal')">Close</button>
+        </div>
+    </div>
+
+    <!-- Checkout Modal -->
+    <div id="checkout-modal" class="modal">
+        <div class="modal-content">
+            <h2>Checkout</h2>
+            <form id="checkout-form">
+                <p>Name: <input type="text" id="customer-name" required style="width: 95%; padding: 8px;"></p>
+                <p>Email: <input type="email" id="customer-email" required style="width: 95%; padding: 8px;"></p>
+                <button type="submit">Place Order</button>
+            </form>
+            <button class="close-btn" onclick="closeModal('checkout-modal')">Cancel</button>
+        </div>
+    </div>
+
+    <script>
+        // IMPORTANT: Replace with your actual Google Apps Script Web App URL
+        const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbymqR7nl3gmGtQ9s_TxSFSMQbh1OIIEazLV42KtM8j3S-A-jNJZXNRySdkjXB5VU0ae7w/exec';
+        
+        let products = [];
+        let cart = [];
+
+        // Function to make API calls to the Google Apps Script backend
+        async function apiCall(action, data = {}) {
+            try {
+                const response = await fetch(SCRIPT_URL, {
+                    method: 'POST',
+                    mode: 'cors', // This is crucial for cross-origin requests
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action, data })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! Status: ${response.status}`);
+                }
+                
+                const result = await response.json();
+
+                if (result.status === 'error') {
+                    throw new Error(result.message);
+                }
+                
+                return result.data;
+
+            } catch (error) {
+                console.error('API Call Error:', error);
+                alert('An error occurred: ' + error.message);
+                throw error; // Re-throw to stop further execution
+            }
+        }
+
+        // Fetch products on page load
+        window.onload = async () => {
+            try {
+                products = await apiCall('getProducts');
+                populateCategories();
+                renderProducts();
+            } catch (error) {
+                document.getElementById('product-grid').innerHTML = '<p>Failed to load products. Please try again later.</p>';
+            }
+        };
+
+        // Populate category filter dropdown
+        function populateCategories() {
+            const categories = [...new Set(products.map(p => p.category))];
+            const select = document.getElementById('category-filter');
+            select.innerHTML = '<option value="">All Categories</option>';
+            categories.forEach(cat => {
+                if (cat) {
+                    const option = document.createElement('option');
+                    option.value = cat;
+                    option.textContent = cat;
+                    select.appendChild(option);
+                }
+            });
+        }
+
+        // Render products based on current filters
+        function renderProducts() {
+            const grid = document.getElementById('product-grid');
+            grid.innerHTML = '';
+            const category = document.getElementById('category-filter').value;
+            const maxPrice = parseFloat(document.getElementById('max-price').value) || Infinity;
+            const keyword = document.getElementById('keyword').value.toLowerCase();
+
+            const filteredProducts = products.filter(p => 
+                (!category || p.category === category) &&
+                p.price <= maxPrice &&
+                (!keyword || p.name.toLowerCase().includes(keyword))
+            );
+
+            if (filteredProducts.length === 0) {
+                grid.innerHTML = '<p>No products match your criteria.</p>';
+                return;
+            }
+
+            filteredProducts.forEach(p => {
+                const card = document.createElement('div');
+                card.className = `product-card ${p.qty === 0 ? 'out-of-stock' : ''}`;
+                card.innerHTML = `
+                    <img src="${p.photo || 'https://placehold.co/400x300/EFEFEF/AAAAAA?text=No+Image'}" alt="${p.name}" onerror="this.onerror=null;this.src='https://placehold.co/400x300/EFEFEF/AAAAAA?text=No+Image';">
+                    <h3>${p.name}</h3>
+                    <p>Category: ${p.category}</p>
+                    <p><strong>Price: $${p.price.toFixed(2)}</strong></p>
+                    <p>Stock: ${p.qty}</p>
+                    <button onclick="addToCart('${p.name.replace(/'/g, "\\'")}')" ${p.qty === 0 ? 'disabled' : ''}>Add to Cart</button>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        // Add an item to the cart
+        function addToCart(productName) {
+            const product = products.find(p => p.name === productName);
+            if (product.qty > 0) {
+                const cartItem = cart.find(item => item.name === productName);
+                if (cartItem) {
+                    if (cartItem.quantity < product.qty) {
+                        cartItem.quantity += 1;
+                    } else {
+                        alert('Cannot add more than available stock');
+                    }
+                } else {
+                    cart.push({ name: product.name, price: product.price, quantity: 1 });
+                }
+                updateCartDisplay();
+            }
+        }
+
+        // Update the cart modal's display
+        function updateCartDisplay() {
+            const itemsDiv = document.getElementById('cart-items');
+            itemsDiv.innerHTML = '';
+            let total = 0;
+            let totalItems = 0;
+            cart.forEach(item => {
+                const product = products.find(p => p.name === item.name);
+                total += item.price * item.quantity;
+                totalItems += item.quantity;
+                const div = document.createElement('div');
+                div.className = 'cart-item';
+                div.innerHTML = `
+                    <span>${item.name} - $${item.price.toFixed(2)}</span>
+                    <div>
+                        <button onclick="changeQuantity('${item.name.replace(/'/g, "\\'")}', -1)">-</button>
+                        <span style="padding: 0 10px;">${item.quantity}</span>
+                        <button onclick="changeQuantity('${item.name.replace(/'/g, "\\'")}', 1)" ${item.quantity >= product.qty ? 'disabled' : ''}>+</button>
+                        <button class="close-btn" style="margin-left: 10px;" onclick="removeFromCart('${item.name.replace(/'/g, "\\'")}')">Remove</button>
+                    </div>
+                `;
+                itemsDiv.appendChild(div);
+            });
+            document.getElementById('cart-total').textContent = total.toFixed(2);
+            document.getElementById('cart-count').textContent = totalItems;
+        }
+
+        // Change item quantity in the cart
+        function changeQuantity(productName, delta) {
+            const cartItem = cart.find(item => item.name === productName);
+            if (cartItem) {
+                const product = products.find(p => p.name === productName);
+                const newQuantity = cartItem.quantity + delta;
+                if (newQuantity > 0 && newQuantity <= product.qty) {
+                    cartItem.quantity = newQuantity;
+                } else if (newQuantity > product.qty) {
+                    alert('Cannot add more than available stock');
+                } else {
+                    removeFromCart(productName);
+                }
+                updateCartDisplay();
+            }
+        }
+
+        // Remove an item from the cart
+        function removeFromCart(productName) {
+            cart = cart.filter(item => item.name !== productName);
+            updateCartDisplay();
+        }
+
+        // Modal handling
+        document.getElementById('cart-btn').onclick = () => document.getElementById('cart-modal').style.display = 'flex';
+        document.getElementById('checkout-btn').onclick = () => {
+            if (cart.length === 0) {
+                alert('Your cart is empty!');
+                return;
+            }
+            closeModal('cart-modal');
+            document.getElementById('checkout-modal').style.display = 'flex';
+        };
+        function closeModal(id) { document.getElementById(id).style.display = 'none'; }
+
+        // Handle order submission
+        document.getElementById('checkout-form').onsubmit = async (e) => {
+            e.preventDefault();
+            if (cart.length === 0) {
+                alert('Your cart is empty!');
+                return;
+            }
+            const orderData = {
+                customerName: document.getElementById('customer-name').value,
+                customerEmail: document.getElementById('customer-email').value,
+                cartItems: cart
+            };
+
+            const submitButton = e.target.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            submitButton.textContent = 'Placing Order...';
+
+            try {
+                const result = await apiCall('placeOrder', orderData);
+                alert(`Order placed successfully! Your Order ID is: ${result.orderId}`);
+                cart = [];
+                updateCartDisplay();
+                closeModal('checkout-modal');
+                await fetchProducts(); // Refresh products to reflect updated stock
+                renderProducts();
+            } catch (error) {
+                 alert('Failed to place order: ' + error.message);
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = 'Place Order';
+            }
+        };
+
+        // Search button event listener
+        document.getElementById('search-btn').onclick = renderProducts;
+    </script>
+</body>
+</html>
